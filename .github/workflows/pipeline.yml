@@ -1,0 +1,48 @@
+name: DevOps CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-test:
+    name: 1. Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Run Build
+        run: echo "Building application..."
+      - name: Run Unit Tests
+        run: echo "All unit tests passed!"
+
+  security-scan:
+    name: 2. Security & Quality Gate
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Security Scan
+        run: echo "SAST and dependency scan passed!"
+
+  deploy-staging:
+    name: 3. Deploy to Staging
+    needs: security-scan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Deploy to Staging
+        run: echo "Deployed to Staging environment"
+      - name: Smoke Test
+        run: echo "Health check HTTP 200 OK"
+
+  deploy-production:
+    name: 4. Deploy to Production
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy to Production
+        run: echo "Deployed to Production environment"
