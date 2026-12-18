@@ -7,15 +7,27 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build-and-test:
-    name: 1. Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Run Build
-        run: echo "Building application..."
-      - name: Run Unit Tests
+ build-and-test:
+     name: 1. Build & Test
+     runs-on: ubuntu-latest
+     steps:
+       - name: Checkout code
+         uses: actions/checkout@v4
+       - name: Setup Node.js
+         uses: actions/setup-node@v7
+         with:
+           node-version: '24'
+       - name: Run Unit Tests
+         run: node test.js
+       - name: Package Build Artifact
+         run: |
+           mkdir -p dist
+           cp app.js dist/
+       - name: Upload Build Artifact
+         uses: actions/upload-artifact@v7
+         with:
+           name: app-drop
+           path: dist/      - name: Run Unit Tests
         run: echo "All unit tests passed!"
 
   security-scan:
