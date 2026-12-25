@@ -8,7 +8,6 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   build-and-test:
@@ -31,9 +30,17 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Normalize lowercase image name
+        id: meta
+        run: |
+          LOWER_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=${{ env.REGISTRY }}/${LOWER_REPO}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -44,12 +51,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Docker image
-        run: docker build -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} .
+        run: docker build -t ${{ steps.meta.outputs.image }} .
 
       - name: Run Trivy Vulnerability Scanner
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          image-ref: ${{ steps.meta.outputs.image }}
           format: 'table'
           exit-code: '0'
           ignore-unfixed: true
@@ -57,7 +64,7 @@ jobs:
 
       - name: Container Smoke Test
         run: |
-          docker run -d --name demo-app -p 3000:3000 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          docker run -d --name demo-app -p 3000:3000 ${{ steps.meta.outputs.image }}
           sleep 3
           curl -fsS http://localhost:3000/health
           docker logs demo-app
@@ -65,7 +72,7 @@ jobs:
 
       - name: Push immutable image to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+        run: docker push ${{ steps.meta.outputs.image }}
 
   deploy-staging:
     name: 3. Deploy to Staging
@@ -75,7 +82,7 @@ jobs:
     environment: staging
     steps:
       - name: Verify Staging Image Tag
-        run: echo "Promoting ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} to Staging"
+        run: echo "Promoting ${{ needs.docker-build-and-scan.outputs.image }} to Staging"
 
   deploy-production:
     name: 4. Deploy to Production
@@ -84,4 +91,4 @@ jobs:
     environment: production
     steps:
       - name: Deploy Approved Image
-        run: echo "Deploying ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} to Production"
+        run: echo "Deploying ${{ needs.docker-build-and-scan.outputs.image }} to Production"
