@@ -1,4 +1,4 @@
-name: DevOps CI/CD Pipeline
+name: DevSecOps Container Pipeline
 
 on:
   push:
@@ -6,48 +6,76 @@ on:
   pull_request:
     branches: [ "main" ]
 
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
 jobs:
   build-and-test:
-    name: 1. Build & Test
+    name: 1. Unit Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
       - name: Run Unit Tests
         run: node test.js
-      - name: Package Build Artifact
-        run: |
-          mkdir -p dist
-          cp app.js dist/
-      - name: Upload Build Artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: app-drop
-          path: dist/
 
-  security-scan:
-    name: 2. Security & Quality Gate
+  docker-build-and-scan:
+    name: 2. Docker Build & Trivy Scan
     needs: build-and-test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - name: Run Security Scan
-        run: echo "SAST and dependency scan passed!"
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Docker image
+        run: docker build -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} .
+
+      - name: Run Trivy Vulnerability Scanner
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+
+      - name: Container Smoke Test
+        run: |
+          docker run -d --name demo-app -p 3000:3000 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          sleep 3
+          curl -fsS http://localhost:3000/health
+          docker logs demo-app
+          docker stop demo-app && docker rm demo-app
+
+      - name: Push immutable image to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy-staging:
     name: 3. Deploy to Staging
-    needs: security-scan
+    needs: docker-build-and-scan
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: staging
     steps:
-      - name: Deploy to Staging
-        run: echo "Deployed to Staging environment"
-      - name: Smoke Test
-        run: echo "Health check HTTP 200 OK"
+      - name: Verify Staging Image Tag
+        run: echo "Promoting ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} to Staging"
 
   deploy-production:
     name: 4. Deploy to Production
@@ -55,5 +83,5 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Deploy to Production
-        run: echo "Deployed to Production environment"
+      - name: Deploy Approved Image
+        run: echo "Deploying ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} to Production"
